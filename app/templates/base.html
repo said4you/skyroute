@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{% block title %}SkyRoute{% endblock %} · SkyRoute</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="site-header"><div class="shell header-inner">
+  <a class="logo" href="/" aria-label="SkyRoute home"><span class="logo-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14.5 21 4l-5.5 16-3-6-6-1.5L3 14.5Z"/></svg></span>SkyRoute<span class="logo-dot">.</span></a>
+  <nav aria-label="Main navigation"><a href="/flights">Find flights</a><a href="/bookings">My bookings</a><a href="/admin/flights">Manage flights <span aria-hidden="true">↗</span></a></nav>
+</div></header>
+<main>{% block content %}{% endblock %}</main>
+<footer class="footer"><div class="shell footer-inner"><a class="logo" href="/">SkyRoute<span class="logo-dot">.</span></a><p>Made for the journey. Built for learning.</p><span>DEMONSTRATION PROJECT · NO REAL TICKETS</span></div></footer>
+</body></html>
