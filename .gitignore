@@ -6,3 +6,11 @@ __pycache__/
 node_modules/
 .playwright/
 .docker/
+session-*.md
+*.session
+.env.*
+!.env.example
+.mypy_cache/
+.ruff_cache/
+playwright-report/
+test-results/

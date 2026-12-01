@@ -1,3 +1,4 @@
+{% from '_icons.html' import icon %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -6,10 +7,18 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 <header class="site-header"><div class="shell header-inner">
-  <a class="logo" href="/" aria-label="SkyRoute home"><span class="logo-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14.5 21 4l-5.5 16-3-6-6-1.5L3 14.5Z"/></svg></span>SkyRoute<span class="logo-dot">.</span></a>
-  <nav aria-label="Main navigation"><a href="/flights">Find flights</a><a href="/bookings">My bookings</a><a href="/admin/flights">Manage flights <span aria-hidden="true">↗</span></a></nav>
+  <a class="logo" href="/" aria-label="SkyRoute home"><span class="logo-mark">{{ icon('plane') }}</span>SkyRoute<span class="logo-dot">.</span></a>
+  <nav aria-label="Main navigation">
+    <a href="/flights" {% if request.url.path.startswith('/flights') %}aria-current="page"{% endif %}>Find flights</a>
+    {% if request.state.user %}
+    <a href="/bookings" {% if request.url.path.startswith('/bookings') %}aria-current="page"{% endif %}>My bookings</a>
+    {% if request.state.user.role == 'admin' %}<a href="/admin" {% if request.url.path.startswith('/admin') %}aria-current="page"{% endif %}>Admin</a>{% endif %}
+    <a href="/profile">Profile</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="nav-logout" type="submit">Log out</button></form>
+    {% else %}<a href="/login">Log in</a><a href="/register">Register</a>{% endif %}
+  </nav>
 </div></header>
-<main>{% block content %}{% endblock %}</main>
-<footer class="footer"><div class="shell footer-inner"><a class="logo" href="/">SkyRoute<span class="logo-dot">.</span></a><p>Made for the journey. Built for learning.</p><span>DEMONSTRATION PROJECT · NO REAL TICKETS</span></div></footer>
+<main id="main">{% block content %}{% endblock %}</main>
+<footer class="footer"><div class="shell footer-inner"><div><a class="logo footer-logo" href="/">SkyRoute<span class="logo-dot">.</span></a><p>Made for the journey. Built for learning.</p></div><div class="footer-meta"><span>DEMONSTRATION PROJECT</span><span>No real tickets or payments</span></div></div></footer>
 </body></html>

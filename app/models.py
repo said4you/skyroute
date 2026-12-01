@@ -1,10 +1,25 @@
 from datetime import datetime
 from decimal import Decimal
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 class Base(DeclarativeBase):
     pass
+
+class SeedMarker(Base):
+    __tablename__ = 'seed_markers'
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+
+class User(Base):
+    __tablename__ = 'users'
+    __table_args__ = (CheckConstraint("role IN ('user', 'admin')", name='valid_user_role'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(10), default='user')
+    is_blocked: Mapped[bool] = mapped_column(Boolean, default=False)
+    session_version: Mapped[int] = mapped_column(Integer, default=0)
 
 class Airline(Base):
     __tablename__ = 'airlines'
@@ -49,6 +64,7 @@ class Booking(Base):
     __tablename__ = 'bookings'
     id: Mapped[int] = mapped_column(primary_key=True)
     flight_id: Mapped[int] = mapped_column(ForeignKey('flights.id', ondelete='RESTRICT'), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey('users.id', ondelete='RESTRICT'), index=True, nullable=True)
     passenger_name: Mapped[str] = mapped_column(String(100))
     passenger_email: Mapped[str] = mapped_column(String(254))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

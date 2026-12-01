@@ -5,6 +5,8 @@ import secrets
 from datetime import date as date_type, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
+from argon2 import PasswordHasher
+from argon2.exceptions import VerificationError, InvalidHashError
 from email_validator import EmailNotValidError, validate_email
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -15,15 +17,48 @@ from sqlalchemy.exc import IntegrityError
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.database import SessionLocal
-from app.models import Airline, Airport, Booking, Flight
+from app.models import Airline, Airport, Booking, Flight, User
 
 app = FastAPI()
 secret = os.environ.get('SECRET_KEY')
 if not secret:
     raise RuntimeError('SECRET_KEY must be set')
-app.add_middleware(SessionMiddleware, secret_key=secret, same_site='lax')
+hasher = PasswordHasher()
+
+
+@app.middleware('http')
+async def access_control(request: Request, call_next):
+    request.state.user = None
+    user_id = request.session.get('user_id')
+    if isinstance(user_id, int):
+        with SessionLocal() as db:
+            user = db.get(User, user_id)
+            if user and not user.is_blocked and user.session_version == request.session.get('session_version'):
+                request.state.user = user
+            else:
+                request.session.clear()
+    path = request.url.path
+    protected = path.startswith('/admin') or path.startswith('/bookings') or (path.startswith('/flights/') and path.endswith('/book')) or path == '/profile'
+    if protected and not request.state.user:
+        if request.method == 'GET':
+            return RedirectResponse('/login', status_code=303)
+        return HTMLResponse('Authentication required', status_code=401)
+    if path.startswith('/admin') and request.state.user.role != 'admin':
+        return HTMLResponse('Forbidden', status_code=403)
+    return await call_next(request)
+
+
+app.add_middleware(SessionMiddleware, secret_key=secret, same_site='lax', https_only=os.getenv('COOKIE_SECURE', 'false').lower() == 'true', max_age=60 * 60 * 8)
 app.mount('/static', StaticFiles(directory='app/static'), name='static')
 templates = Jinja2Templates(directory='app/templates')
+
+
+def duration(flight):
+    minutes = int((flight.arrival_at - flight.departure_at).total_seconds() // 60)
+    return f'{minutes // 60}h {minutes % 60:02d}m'
+
+
+templates.env.filters['duration'] = duration
 
 
 def render(request, name, **context):
@@ -60,10 +95,132 @@ def count_bookings(db, flight_id):
     return db.scalar(select(func.count(Booking.id)).where(Booking.flight_id == flight_id))
 
 
+def owned_booking(db, request, booking_id):
+    booking = get_or_404(db, Booking, booking_id)
+    if request.state.user.role != 'admin' and booking.user_id != request.state.user.id:
+        raise HTTPException(404, 'Not found')
+    return booking
+
+
+def normalize_email(value):
+    try:
+        email = validate_email(str(value).strip(), check_deliverability=False).normalized.lower()
+        if len(email) > 254:
+            raise ValueError
+        return email
+    except (EmailNotValidError, ValueError):
+        raise ValueError('Enter a valid email address.')
+
+
+@app.get('/login', response_class=HTMLResponse)
+def login_page(request: Request):
+    return render(request, 'auth.html', mode='login', values={})
+
+
+@app.post('/login', response_class=HTMLResponse)
+async def login(request: Request):
+    form = await form_data(request)
+    email = str(form.get('email', '')).strip().lower()
+    password = str(form.get('password', ''))
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == email))
+        try:
+            valid = bool(user and len(password) <= 1024 and hasher.verify(user.password_hash, password))
+        except (VerificationError, InvalidHashError):
+            valid = False
+        if not valid or user.is_blocked:
+            return render(request, 'auth.html', mode='login', values={'email': email}, error='Invalid credentials or account unavailable.')
+        if hasher.check_needs_rehash(user.password_hash):
+            user.password_hash = hasher.hash(password)
+            db.commit()
+        request.session.clear()
+        request.session.update(user_id=user.id, session_version=user.session_version)
+        return redirect('/profile')
+
+
+@app.get('/register', response_class=HTMLResponse)
+def register_page(request: Request):
+    return render(request, 'auth.html', mode='register', values={})
+
+
+@app.post('/register', response_class=HTMLResponse)
+async def register(request: Request):
+    form = await form_data(request)
+    try:
+        name = str(form.get('name', '')).strip()
+        email = normalize_email(form.get('email', ''))
+        password = str(form.get('password', ''))
+        if not name or len(name) > 100:
+            raise ValueError('Enter a name of up to 100 characters.')
+        if not 12 <= len(password) <= 1024:
+            raise ValueError('Password must contain 12–1024 characters.')
+        with SessionLocal() as db:
+            user = User(name=name, email=email, password_hash=hasher.hash(password), role='user', is_blocked=False, session_version=0)
+            db.add(user)
+            db.commit()
+            request.session.clear()
+            request.session.update(user_id=user.id, session_version=user.session_version)
+        return redirect('/profile')
+    except IntegrityError:
+        error = 'An account with this email already exists.'
+    except ValueError as exc:
+        error = str(exc)
+    return render(request, 'auth.html', mode='register', values=form, error=error)
+
+
+@app.post('/logout')
+async def logout(request: Request):
+    await form_data(request)
+    if request.state.user:
+        with SessionLocal.begin() as db:
+            user = db.get(User, request.state.user.id)
+            if user:
+                user.session_version += 1
+    request.session.clear()
+    return redirect('/')
+
+
+@app.get('/profile', response_class=HTMLResponse)
+def profile(request: Request):
+    return render(request, 'profile.html')
+
+
+@app.get('/admin', response_class=HTMLResponse)
+def dashboard(request: Request):
+    with SessionLocal() as db:
+        counts = {name: db.scalar(select(func.count()).select_from(model)) for name, model in [('users', User), ('flights', Flight), ('bookings', Booking)]}
+        return render(request, 'dashboard.html', counts=counts)
+
+
+@app.get('/admin/users', response_class=HTMLResponse)
+def admin_users(request: Request):
+    with SessionLocal() as db:
+        return render(request, 'users.html', users=db.scalars(select(User).order_by(User.id)).all())
+
+
+@app.post('/admin/users/{user_id}/block')
+async def toggle_user(request: Request, user_id: int):
+    await form_data(request)
+    with SessionLocal.begin() as db:
+        user = get_or_404(db, User, user_id)
+        if user.id == request.state.user.id or user.role == 'admin':
+            raise HTTPException(403, 'Cannot block an administrator')
+        user.is_blocked = not user.is_blocked
+        user.session_version += 1
+    return redirect('/admin/users')
+
+
 @app.get('/', response_class=HTMLResponse)
 def home(request: Request):
     with SessionLocal() as db:
-        return render(request, 'home.html', **references(db))
+        destinations = db.execute(
+            select(Airport, func.count(Flight.id).label('flight_count'))
+            .join(Flight, Flight.arrival_airport_id == Airport.id)
+            .group_by(Airport.id)
+            .order_by(func.count(Flight.id).desc(), Airport.city)
+            .limit(4)
+        ).all()
+        return render(request, 'home.html', destinations=destinations, **references(db))
 
 
 @app.get('/flights', response_class=HTMLResponse)
@@ -96,8 +253,15 @@ def flights(request: Request, origin: str = '', destination: str = '', date: str
 @app.get('/bookings', response_class=HTMLResponse)
 def bookings(request: Request):
     with SessionLocal() as db:
+        rows = db.scalars(select(Booking).where(Booking.user_id == request.state.user.id).order_by(Booking.created_at.desc())).all()
+        return render(request, 'bookings.html', bookings=rows, notice=request.session.pop('notice', None))
+
+
+@app.get('/admin/bookings', response_class=HTMLResponse)
+def admin_bookings(request: Request):
+    with SessionLocal() as db:
         rows = db.scalars(select(Booking).order_by(Booking.created_at.desc())).all()
-        return render(request, 'bookings.html', bookings=rows)
+        return render(request, 'bookings.html', bookings=rows, notice=request.session.pop('notice', None), all_bookings=True)
 
 
 def passenger_values(form):
@@ -133,8 +297,9 @@ async def booking_create(request: Request, flight_id: int):
             name, email = passenger_values(form)
             if remaining <= 0:
                 raise ValueError('This flight is fully booked.')
-            db.add(Booking(flight_id=flight_id, passenger_name=name, passenger_email=email))
+            db.add(Booking(flight_id=flight_id, user_id=request.state.user.id, passenger_name=name, passenger_email=email))
             db.commit()
+            request.session['notice'] = 'Your demonstration booking has been created.'
             return redirect('/bookings')
         except ValueError as exc:
             return render(request, 'booking_form.html', flight=flight, values=form, editing=False, remaining=remaining, error=str(exc))
@@ -143,7 +308,7 @@ async def booking_create(request: Request, flight_id: int):
 @app.get('/bookings/{booking_id}/edit', response_class=HTMLResponse)
 def booking_edit(request: Request, booking_id: int):
     with SessionLocal() as db:
-        booking = get_or_404(db, Booking, booking_id)
+        booking = owned_booking(db, request, booking_id)
         return render(request, 'booking_form.html', flight=booking.flight, values={'passenger_name': booking.passenger_name, 'passenger_email': booking.passenger_email}, editing=True)
 
 
@@ -151,11 +316,12 @@ def booking_edit(request: Request, booking_id: int):
 async def booking_update(request: Request, booking_id: int):
     form = await form_data(request)
     with SessionLocal() as db:
-        booking = get_or_404(db, Booking, booking_id)
+        booking = owned_booking(db, request, booking_id)
         try:
             booking.passenger_name, booking.passenger_email = passenger_values(form)
             db.commit()
-            return redirect('/bookings')
+            request.session['notice'] = 'Your passenger details have been updated.'
+            return redirect('/admin/bookings' if request.state.user.role == 'admin' else '/bookings')
         except ValueError as exc:
             return render(request, 'booking_form.html', flight=booking.flight, values=form, editing=True, error=str(exc))
 
@@ -164,10 +330,11 @@ async def booking_update(request: Request, booking_id: int):
 async def booking_delete(request: Request, booking_id: int):
     await form_data(request)
     with SessionLocal() as db:
-        booking = get_or_404(db, Booking, booking_id)
+        booking = owned_booking(db, request, booking_id)
         db.delete(booking)
         db.commit()
-    return redirect('/bookings')
+    request.session['notice'] = 'Your booking has been cancelled.'
+    return redirect('/admin/bookings' if request.state.user.role == 'admin' else '/bookings')
 
 
 @app.get('/admin/flights', response_class=HTMLResponse)

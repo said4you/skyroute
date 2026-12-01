@@ -1,12 +1,20 @@
 services:
+  setup:
+    image: python:3.14-slim
+    profiles: [setup]
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+    command: python app/setup_env.py
   db:
     image: postgres:17
+    stop_grace_period: 1m
     environment:
       POSTGRES_DB: skyroute
       POSTGRES_USER: skyroute
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     ports:
-      - "127.0.0.1:55432:5432"
+      - "127.0.0.1:${DB_PORT:-55432}:5432"
     volumes:
       - skyroute_data:/var/lib/postgresql/data
     healthcheck:
@@ -16,14 +24,20 @@ services:
       retries: 20
   web:
     build: .
+    restart: unless-stopped
     environment:
       DATABASE_URL: postgresql+psycopg://skyroute:${POSTGRES_PASSWORD}@db:5432/skyroute
-      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      SECRET_KEY: ${SECRET_KEY:-}
+      DEMO_DATA_DIR: /data
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
     ports:
-      - "127.0.0.1:${WEB_PORT:-8000}:8000"
+      - "127.0.0.1:${WEB_PORT:-8001}:8000"
+    volumes:
+      - skyroute_secrets:/data
     depends_on:
       db:
         condition: service_healthy
     command: sh -c "alembic upgrade head && python -m app.seed && uvicorn app.main:app --host 0.0.0.0 --port 8000"
 volumes:
   skyroute_data:
+  skyroute_secrets:

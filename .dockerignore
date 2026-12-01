@@ -5,4 +5,11 @@ __pycache__
 .pytest_cache
 node_modules
 .docker
-tests
+.env.*
+*.pyc
+*.session
+session-*.md
+.mypy_cache
+.ruff_cache
+playwright-report
+test-results

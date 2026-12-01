@@ -1,0 +1,9 @@
+{% extends 'base.html' %}{% block title %}{{ 'Log in' if mode == 'login' else 'Register' }}{% endblock %}
+{% block content %}<section class="shell page-body auth-page"><div class="page-title"><h1>{{ 'Welcome back' if mode == 'login' else 'Create your account' }}<span class="orange">.</span></h1><p>{{ 'Log in to manage your journeys.' if mode == 'login' else 'Keep your demonstration bookings in one place.' }}</p></div>
+<div class="booking-form-column">{% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
+<form class="form-panel" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+{% if mode == 'register' %}<label>Full name<input name="name" value="{{ values.get('name', '') }}" maxlength="100" autocomplete="name" required></label>{% endif %}
+<label>Email address<input type="email" name="email" value="{{ values.get('email', '') }}" maxlength="254" autocomplete="email" required></label>
+<label>Password<input type="password" name="password" minlength="12" maxlength="1024" autocomplete="{{ 'current-password' if mode == 'login' else 'new-password' }}" required></label>
+{% if mode == 'register' %}<p class="form-hint">Use at least 12 characters.</p>{% endif %}<button class="button button-orange" type="submit">{{ 'Log in' if mode == 'login' else 'Create account' }}</button></form>
+<p class="auth-switch">{% if mode == 'login' %}New to SkyRoute? <a class="text-link" href="/register">Create an account</a>{% else %}Already have an account? <a class="text-link" href="/login">Log in</a>{% endif %}</p></div></section>{% endblock %}
